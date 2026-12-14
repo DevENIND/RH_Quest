@@ -759,8 +759,7 @@ def gera_grafico_conclusao_feedback(anterior=False):
         print(f"❌ Erro ao gerar gráfico de performances:{e}")
         return None, e
     finally:
-        if connection is not None and connection.is_connected():
-            connection.close()
+       connection.close()
 
 def gera_grafico_conclusao(finalizados=False):
     connection = None
@@ -875,8 +874,7 @@ def gera_grafico_conclusao(finalizados=False):
         print(f"❌ Erro ao gerar gráfico de performances:{e}")
         return None, e, 0, 0
     finally:
-        if connection is not None and connection.is_connected():
-            connection.close()
+        connection.close()
     
 def gera_gráfico_potencial(finalizados = False):
     try:
