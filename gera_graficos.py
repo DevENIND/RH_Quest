@@ -647,259 +647,212 @@ def gera_bell_curve(estrategico = True, nao_estrategico = True):
         return None, e
 
 
-def gera_grafico_conclusao_feedback(anterior = False):
+def gera_grafico_conclusao_feedback(anterior=False):
+    connection = None
     try:
-
-        sql_condicao =''
-
         if anterior:
-            tabela = 'QuestRH_Feedbacks'
-            texto_grafico = 'Feedabacks Ciclo Anterior'
+            tabela = "QuestRH_Feedbacks"
+            texto_grafico = "Feedbacks Ciclo Anterior"
         else:
-            tabela =  'QuestRH_Relacoes'
-            texto_grafico = 'Feedabacks Ciclo Atual'
-            
+            tabela = "QuestRH_Relacoes"
+            texto_grafico = "Feedbacks Ciclo Atual"
+
         connection = mysql_connection()
         cursor = connection.cursor()
-        
-        sql_condicao= f"Select count(Participante) as Total from {tabela}"
-        cursor.execute(sql_condicao)
-        qtd_participantes = cursor.fetchone()[0]
+
+        cursor.execute(f"SELECT COUNT(Participante) AS Total FROM {tabela}")
+        row_total = cursor.fetchone()
+        qtd_participantes = int(row_total[0]) if row_total and row_total[0] is not None else 0
+
         if anterior:
-            sql_condicao= f"""Select count(Participante) as Total from QuestRH_Feedbacks where 
-            data_feedback is not null and id_ciclo = (SELECT MAX(id_ciclo) FROM QuestRH_Feedbacks);"""
-        else: 
-            sql_condicao= f"Select count(Participante) as Total from QuestRH_Relacoes where data_feedback is not null"
-        cursor.execute(sql_condicao)
-        realizado= cursor.fetchone()[0]
-        
-        connection.close()
+            sql_realizado = """
+                SELECT COUNT(Participante) AS Total
+                FROM QuestRH_Feedbacks
+                WHERE data_feedback IS NOT NULL
+                  AND id_ciclo = (SELECT MAX(id_ciclo) FROM QuestRH_Feedbacks)
+            """
+        else:
+            sql_realizado = """
+                SELECT COUNT(Participante) AS Total
+                FROM QuestRH_Relacoes
+                WHERE data_feedback IS NOT NULL
+            """
 
-        if realizado is None:
-            realizado = 0
+        cursor.execute(sql_realizado)
+        row_realizado = cursor.fetchone()
+        realizado = int(row_realizado[0]) if row_realizado and row_realizado[0] is not None else 0
 
-        # Dados
-        nao_realizados = qtd_participantes - realizado
-        perc_realizado = round((realizado / qtd_participantes) * 100,2)
-        perc_nao_realizados = round((nao_realizados / qtd_participantes) * 100,2)
+        if qtd_participantes <= 0:
+            perc_realizado = 0.0
+            perc_nao_realizados = 0.0
+            sizes = [0.0, 100.0]  # Evita pie vazio/NaN quando total é 0
+        else:
+            nao_realizados = max(qtd_participantes - realizado, 0)
+            perc_realizado = round((realizado / qtd_participantes) * 100, 2)
+            perc_nao_realizados = round((nao_realizados / qtd_participantes) * 100, 2)
+            sizes = [perc_realizado, perc_nao_realizados]
 
-        sizes = [perc_realizado, perc_nao_realizados]  # Percentuais ou valores absolutos
-        colors = ["#0076c5b2","#E4E4E49E"]  # Cores personalizadas
+        colors = ["#0076c5b2", "#E4E4E49E"]
 
-        # Criando o gráfico de rosca
         fig, ax = plt.subplots(figsize=(4, 4))
         ax.pie(
-            sizes, 
-            #=labels,
-            colors=colors, 
-            startangle=90,  # Rotaciona o gráfico para começar de cima
-            wedgeprops={'width':0.4},  # largura da "roda", define o buraco do centro
-            #autopct='%1.1f%%'  # Mostra os percentuais
+            sizes,
+            colors=colors,
+            startangle=90,
+            wedgeprops={"width": 0.4},
         )
-        # Mantém o gráfico como círculo
-        ax.axis('equal')
+        ax.axis("equal")
 
         ax.text(
-            0, 0, 
-            f'{perc_realizado}%',  # texto a ser exibido
-            horizontalalignment='center', 
-            verticalalignment='center',
-            fontsize=30,  # ajuste o tamanho conforme necessário
-            fontfamily='serif',
-            color="#0076c5ff"
+            0,
+            0,
+            f"{perc_realizado}%",
+            horizontalalignment="center",
+            verticalalignment="center",
+            fontsize=30,
+            fontfamily="serif",
+            color="#0076c5ff",
         )
-
-    
 
         plt.text(
-            0, -1.2,  # coordenadas x, y (y negativo abaixo do centro)
-            texto_grafico, 
-            horizontalalignment='center',
+            0,
+            -1.2,
+            texto_grafico,
+            horizontalalignment="center",
             fontsize=18,
             color="black",
-            fontfamily='serif'
+            fontfamily="serif",
         )
-
-        #if finalizados == False:
-        #    plt.savefig("gauge.png", bbox_inches="tight")
-        #else:
-        #    plt.savefig("gauge_finalizado.png", bbox_inches="tight")
-        # Exibe o gráfico
-        #plt.show()
 
         buf = io.BytesIO()
         plt.savefig(buf, format="png", dpi=150, bbox_inches="tight", transparent=True)
         plt.close(fig)
         buf.seek(0)
 
-        # Converter para base64
-        return base64.b64encode(buf.read()).decode("utf-8"), ''
+        return base64.b64encode(buf.read()).decode("utf-8"), ""
 
     except Exception as e:
-        print(f'❌ Erro ao gerar gráfico de performances:{e}')
+        print(f"❌ Erro ao gerar gráfico de performances:{e}")
         return None, e
+    finally:
+        if connection is not None and connection.is_connected():
+            connection.close()
 
-def gera_grafico_conclusao(finalizados = False):
+def gera_grafico_conclusao(finalizados=False):
+    connection = None
     try:
-
-        sql_condicao =''
-
-        if finalizados == False:
-            agrupar = 'x.Participante, x.Nome_Avaliador'
-            texto_grafico = 'Avaliações Finalizadas'
-            scrp_participantes = f"Select count(Participante) from QuestRH_Relacoes Where Tipo_Avaliacao <>'A3';"
-            scrp_avaliadores = f"Select count(Participante) as Total from QuestRH_Relacoes"
-            connection = mysql_connection()
-            cursor = connection.cursor()
-            
-            cursor.execute(scrp_participantes)
-            qtd_participantes = cursor.fetchone()[0]
-            
-            cursor.execute(scrp_avaliadores)
-            qtd_avaliadores = cursor.fetchone()[0]
-            
-            connection.close()
-            
-            #qtd participantes = todos participantes + avaliadores A1 e A2 por isso consta qtd_avaliadores*2
-            qtd_participantes += qtd_avaliadores*2  
-        else:
-            sql_condicao = "Where Status_Av = 'Finalizado'"
-            agrupar = 'x.Participante'
-            texto_grafico = 'Participantes Finalizados'
-            scrp_participantes = f"""Select count(Participante) as Total from QuestRH_Relacoes"""
-            connection = mysql_connection()
-            cursor = connection.cursor()
-            cursor.execute(scrp_participantes)
-            qtd_participantes = cursor.fetchone()[0]
-            connection.close()
-
-
-        if finalizados == True:
-            scrp_sql = f"""
-                    Select Sum(Grupo) as Realizado from
-                    (SELECT Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo, count(concat(Participante, ' - ', Nome_Avaliador)) as Grupo, 
-                            Case WHEN  isnull(Media_Auto) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto End as Media_Auto,
-                            Media_Avaliadores, 
-                            Case When isnull(Media_Auto_Desemp) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto_Desemp End as Media_Auto_Desemp, 
-                            Media_Aval_Desemp,
-                            CASE 
-                                WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (1, 2) THEN 'Baixa Performance'
-                                WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (3, 4) THEN 'Inconsistente'
-                                WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp = 5 THEN 'Especialista'
-
-                                WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (1, 2) THEN 'Dilema'
-                                WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (3, 4) THEN 'Competente'
-                                WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp = 5 THEN 'Forte Entrega'
-
-                                WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (1, 2) THEN 'Desafio'
-                                WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (3, 4) THEN 'Forte Cultura'
-                                WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp = 5 THEN 'Alto Potencial'
-
-                                ELSE ''
-                            END as Performance,
-                            Status_Av from (
-                        Select Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo, Nome_Avaliador,
-                            média_auto as Media_Auto,
-                            CASE WHEN média_av1 = média_av2 THEN média_av1 ELSE CEIL( (média_av1 + média_av2) / 2) END AS Media_Avaliadores,
-                            média_desemp_auto as Media_Auto_Desemp,
-                            CASE WHEN média_desemp_av1 = média_desemp_av2 THEN média_desemp_av1 ELSE CEIL( (média_desemp_av1 + média_desemp_av2) / 2) END AS Media_Aval_Desemp,
-                            Status_Av
-                        from 
-                        (SELECT Participante, id_rel, Avaliacao, Sigla_Emp, C_Custo, Cargo, Nome_Avaliador, 
-                            round(AVG(CASE WHEN id_rel = 1 THEN Resposta END), 0) as média_av1,
-                            round(AVG(CASE WHEN id_rel = 1 THEN Desempenho_Tecnico END), 0) as média_desemp_av1,
-                            round(AVG(CASE WHEN id_rel = 2 THEN Resposta END), 0) as média_av2,
-                            round(AVG(CASE WHEN id_rel = 2 THEN Desempenho_Tecnico END), 0) as média_desemp_av2,
-                            round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_auto,
-                            round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_desemp_auto,
-                            -- Status
-                        CASE 
-                            WHEN (COUNT(DISTINCT CASE When id_rel in (1,2) then id_rel end) = 2)
-                            THEN 'Finalizado' 
-                            ELSE 'Pendente' 
-                        END as Status_Av
-                        FROM QuestRH_Respostas
-                        group by Participante) as t
-                    ) as x {sql_condicao} group by {agrupar}
-                    )y;
-            """
-        else:
-            scrp_sql = f"""
-                Select Sum(Grupo) as Realizado from
-                    (SELECT count(concat(Participante, ' - ', Nome_Avaliador)) as Grupo 
-                        From (SELECT Distinct Participante, Nome_Avaliador FROM QuestRH_Respostas) t
-                )y;
-            """
-
         connection = mysql_connection()
         cursor = connection.cursor()
-        cursor.execute(scrp_sql)
-        realizado = cursor.fetchone()[0]
-        connection.close()
 
-        if realizado is None:
-            realizado = 0
+        if not finalizados:
+            texto_grafico = "Avaliações Finalizadas"
 
-        # Dados
-        nao_realizados = qtd_participantes - realizado
-        perc_realizado = round((realizado / qtd_participantes) * 100,2)
-        perc_nao_realizados = round((nao_realizados / qtd_participantes) * 100,2)
+            cursor.execute("SELECT COUNT(Participante) FROM QuestRH_Relacoes WHERE Tipo_Avaliacao <> 'A3'")
+            row_part = cursor.fetchone()
+            qtd_base = int(row_part[0]) if row_part and row_part[0] is not None else 0
 
-        sizes = [perc_realizado, perc_nao_realizados]  # Percentuais ou valores absolutos
-        colors = ["#0076c5b2","#E4E4E49E"]  # Cores personalizadas
+            cursor.execute("SELECT COUNT(Participante) FROM QuestRH_Relacoes")
+            row_rel = cursor.fetchone()
+            qtd_relacoes = int(row_rel[0]) if row_rel and row_rel[0] is not None else 0
 
-        # Criando o gráfico de rosca
+            qtd_participantes = qtd_base + (qtd_relacoes * 2)
+
+            sql_realizado = """
+                SELECT COUNT(*) AS Realizado
+                FROM (
+                    SELECT DISTINCT Participante, Nome_Avaliador
+                    FROM QuestRH_Respostas
+                ) AS t
+            """
+        else:
+            texto_grafico = "Participantes Finalizados"
+
+            cursor.execute("SELECT COUNT(Participante) FROM QuestRH_Relacoes")
+            row_part = cursor.fetchone()
+            qtd_participantes = int(row_part[0]) if row_part and row_part[0] is not None else 0
+
+            sql_realizado = """
+                SELECT COALESCE(SUM(Grupo), 0) AS Realizado
+                FROM (
+                    SELECT
+                        x.Participante,
+                        COUNT(CONCAT(x.Participante, ' - ', x.Nome_Avaliador)) AS Grupo
+                    FROM (
+                        SELECT
+                            Participante,
+                            MAX(Nome_Avaliador) AS Nome_Avaliador,
+                            CASE
+                                WHEN COUNT(DISTINCT CASE WHEN id_rel IN (1, 2) THEN id_rel END) = 2
+                                THEN 'Finalizado'
+                                ELSE 'Pendente'
+                            END AS Status_Av
+                        FROM QuestRH_Respostas
+                        GROUP BY Participante
+                    ) AS x
+                    WHERE x.Status_Av = 'Finalizado'
+                    GROUP BY x.Participante
+                ) AS y
+            """
+
+        cursor.execute(sql_realizado)
+        row_realizado = cursor.fetchone()
+        realizado = int(row_realizado[0]) if row_realizado and row_realizado[0] is not None else 0
+
+        if qtd_participantes <= 0:
+            perc_realizado = 0.0
+            sizes = [0.0, 100.0]
+            nao_realizados = 0
+        else:
+            nao_realizados = max(qtd_participantes - realizado, 0)
+            perc_realizado = round((realizado / qtd_participantes) * 100, 2)
+            perc_nao_realizados = round((nao_realizados / qtd_participantes) * 100, 2)
+            sizes = [perc_realizado, perc_nao_realizados]
+
+        colors = ["#0076c5b2", "#E4E4E49E"]
+
         fig, ax = plt.subplots(figsize=(4, 4))
         ax.pie(
-            sizes, 
-            #=labels,
-            colors=colors, 
-            startangle=90,  # Rotaciona o gráfico para começar de cima
-            wedgeprops={'width':0.4},  # largura da "roda", define o buraco do centro
-            #autopct='%1.1f%%'  # Mostra os percentuais
+            sizes,
+            colors=colors,
+            startangle=90,
+            wedgeprops={"width": 0.4},
         )
-        # Mantém o gráfico como círculo
-        ax.axis('equal')
+        ax.axis("equal")
 
         ax.text(
-            0, 0, 
-            f'{perc_realizado}%',  # texto a ser exibido
-            horizontalalignment='center', 
-            verticalalignment='center',
-            fontsize=30,  # ajuste o tamanho conforme necessário
-            fontfamily='serif',
-            color="#0076c5ff"
+            0,
+            0,
+            f"{perc_realizado}%",
+            horizontalalignment="center",
+            verticalalignment="center",
+            fontsize=30,
+            fontfamily="serif",
+            color="#0076c5ff",
         )
-
-    
 
         plt.text(
-            0, -1.2,  # coordenadas x, y (y negativo abaixo do centro)
-            texto_grafico, 
-            horizontalalignment='center',
+            0,
+            -1.2,
+            texto_grafico,
+            horizontalalignment="center",
             fontsize=18,
             color="black",
-            fontfamily='serif'
+            fontfamily="serif",
         )
-
-        #if finalizados == False:
-        #    plt.savefig("gauge.png", bbox_inches="tight")
-        #else:
-        #    plt.savefig("gauge_finalizado.png", bbox_inches="tight")
-        # Exibe o gráfico
-        #plt.show()
 
         buf = io.BytesIO()
         plt.savefig(buf, format="png", dpi=150, bbox_inches="tight", transparent=True)
         plt.close(fig)
         buf.seek(0)
 
-        # Converter para base64
-        return base64.b64encode(buf.read()).decode("utf-8"), '', realizado, nao_realizados
+        return base64.b64encode(buf.read()).decode("utf-8"), "", realizado, nao_realizados
 
     except Exception as e:
-        print(f'❌ Erro ao gerar gráfico de performances:{e}')
-        return None, e, 0,  0
+        print(f"❌ Erro ao gerar gráfico de performances:{e}")
+        return None, e, 0, 0
+    finally:
+        if connection is not None and connection.is_connected():
+            connection.close()
     
 def gera_gráfico_potencial(finalizados = False):
     try:
