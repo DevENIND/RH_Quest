@@ -899,7 +899,7 @@ def gera_grafico_conclusao(finalizados = False):
 
     except Exception as e:
         print(f'❌ Erro ao gerar gráfico de performances:{e}')
-        return None, e, 0.00
+        return None, e, 0,  0
     
 def gera_gráfico_potencial(finalizados = False):
     try:
