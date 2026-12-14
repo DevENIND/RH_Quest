@@ -438,6 +438,141 @@ def gera_gráfico_pilar(participante='', pilar='', competencia='', outras_condic
             except Exception:
                 pass
 
+
+def gera_gráfico_Competencia(participante='', pilar='', competencia='', outras_condicoes='', performance=''):
+    try:
+        # 1. Mapeamento de Metas (Desejado)
+        desejado_dict = {
+            'Equilibrio emocional': 4.0, 'Comprometimento com resultado': 4.0,
+            'Resiliência': 4.0, 'Faz como se fosse seu': 4.0,
+            'Foco em soluções': 4.0, 'Atualização e inovação constantes': 4.0,
+            'Inspiração e mobilização de pessoas': 5.0, 'Trabalho em equipe': 5.0,
+            'Ensinar e compartilhar conhecimento': 5.0, 'Resolve, não empurra': 4.0,
+            'Entrega com precisão': 4.0, 'Joga junto': 4.0, 'Melhora sempre': 5.0,
+        }
+
+        # 2. Construção dos Filtros Dinâmicos
+        filtros = ["Status_Av_Interno = 'Finalizado'"]
+        if pilar: filtros.append(f"Pilar = '{pilar}'")
+        if competencia: filtros.append(f"Competencia = '{competencia}'")
+        if participante: filtros.append(f"Participante = '{participante}'")
+        if outras_condicoes: filtros.append(outras_condicoes)
+        
+        sql_condicao = " WHERE " + " AND ".join(filtros)
+
+        # 3. SQL com Suporte a Filtro de Performance
+        scrp_sql = f"""
+        SELECT Competencia, ROUND(AVG(Media_Geral), 0) as Media_Geral 
+        FROM (
+            SELECT * FROM (
+                SELECT 
+                    Competencia, Participante, 
+                    CASE WHEN m_av1 = m_av2 THEN m_av1 ELSE CEIL((m_av1 + m_av2) / 2) END AS Media_Geral,
+                    CASE 
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (1, 2) THEN 'BAIXA PERFORMANCE'
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (3, 4) THEN 'INCONSISTENTE'
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp = 5 THEN 'ESPECIALISTA'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (1, 2) THEN 'DILEMA'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (3, 4) THEN 'COMPETENTE'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp = 5 THEN 'FORTE ENTREGA'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (1, 2) THEN 'DESAFIO'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (3, 4) THEN 'FORTE CULTURA'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp = 5 THEN 'ALTO POTENCIAL'
+                        ELSE 'N/A'
+                    END as Performance,
+                    Status_Av_Interno
+                FROM (
+                    SELECT 
+                        Competencia, Pilar, Participante,
+                        CASE WHEN m_av1 = m_av2 THEN m_av1 ELSE CEIL((m_av1 + m_av2) / 2) END AS Media_Avaliadores,
+                        CASE WHEN m_d_av1 = m_d_av2 THEN m_d_av1 ELSE CEIL((m_d_av1 + m_d_av2) / 2) END AS Media_Aval_Desemp,
+                        m_av1, m_av2, Status_Av_Interno, Sigla_Emp, C_Custo, Cargo, Grupo_estrategico
+                    FROM (
+                        SELECT 
+                            Competencia, Pilar, Participante, 
+                            ROUND(AVG(CASE WHEN id_rel = 1 THEN Resposta END), 0) as m_av1,
+                            ROUND(AVG(CASE WHEN id_rel = 1 THEN Desempenho_Tecnico END), 0) as m_d_av1,
+                            ROUND(AVG(CASE WHEN id_rel = 2 THEN Resposta END), 0) as m_av2,
+                            ROUND(AVG(CASE WHEN id_rel = 2 THEN Desempenho_Tecnico END), 0) as m_d_av2,
+                            CASE 
+                                WHEN (COUNT(DISTINCT CASE WHEN id_rel IN (1,2) THEN id_rel END) = 2) 
+                                THEN 'Finalizado' ELSE 'Pendente' 
+                            END as Status_Av_Interno,
+                            Sigla_Emp, C_Custo, Cargo, Grupo_estrategico
+                        FROM QuestRH_Respostas 
+                        GROUP BY Competencia, Pilar, Participante
+                    ) as t
+                    {sql_condicao}
+                ) as x
+            ) as final_query
+            {f"WHERE Performance = '{performance}'" if performance else ""}
+        ) as base_calculo
+        GROUP BY Competencia
+        ORDER BY Competencia
+        """
+
+        conn = mysql_connection()
+        cursor = conn.cursor(pymysql.cursors.DictCursor)
+        cursor.execute(scrp_sql)
+        resultados = cursor.fetchall()
+        conn.close()
+
+        if not resultados:
+            return None, 'Nenhum dado encontrado.'
+
+        # 4. Processamento dos Dados para o Gráfico
+        labels_apurado = []
+        apurado = []
+        desejado = []
+
+        for res in resultados:
+            comp_nome = str(res['Competencia']).strip()
+            val_apurado = float(res['Media_Geral'])
+            val_desejado = desejado_dict.get(comp_nome, 0.0) # 0.0 caso não ache no dict
+            
+            labels_apurado.append(comp_nome)
+            apurado.append(val_apurado)
+            desejado.append(val_desejado)
+
+        gap = np.array(apurado) - np.array(desejado)
+        x_pos = np.arange(len(labels_apurado))
+        largura = 0.25
+
+        # 5. Geração do Gráfico
+        fig, ax = plt.subplots(figsize=(15, 6))
+
+        b1 = ax.bar(x_pos - largura, desejado, largura, label="Desejado", color="#6DDAE9")
+        b2 = ax.bar(x_pos, apurado, largura, label="Apurado", color="#0353FF")
+        b3 = ax.bar(x_pos + largura, gap, largura, label="GAP", color="gray")
+
+        # Rótulos das barras (Aparecer valores)
+        ax.bar_label(b1, padding=3, fmt='%.0f', fontsize=8)
+        ax.bar_label(b2, padding=3, fmt='%.0f', fontsize=8)
+        ax.bar_label(b3, padding=3, fmt='%.0f', fontsize=8)
+
+        ax.set_title("Comparativo por Competência", fontsize=14, fontweight="bold", pad=20)
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(labels_apurado, rotation=45, ha="right", fontsize=9)
+        
+        # Ajuste de escala Y
+        y_vals = list(desejado) + list(apurado) + list(gap)
+        ax.set_ylim(min(y_vals) - 1, max(y_vals) + 1.5)
+        
+        ax.axhline(0, color="black", linewidth=0.8)
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+
+        plt.tight_layout()
+
+        # Converter para Base64
+        buf = io.BytesIO()
+        plt.savefig(buf, format="png", dpi=120, bbox_inches="tight", transparent=True)
+        plt.close(fig)
+        return base64.b64encode(buf.getvalue()).decode("utf-8"), ''
+
+    except Exception as e:
+        print(f"❌ Erro Competências: {e}")
+        return None, str(e)
+
 def gera_gráfico_Comparativo(participante='', pilar='', competencia='', outras_condicoes='', performance=''):
     try:
         # 1. Construção dos Filtros Dinâmicos
