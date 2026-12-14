@@ -9,6 +9,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy.stats import norm
+import traceback
+
+
+def _to_safe_float(val, default=0.0):
+    if val is None:
+        return default
+    try:
+        f = float(val)
+        return f if np.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
 
 
 def mysql_connection():
@@ -280,36 +291,32 @@ def gera_gráfico_pilar(participante='', pilar='', competencia='', outras_condic
         print(f"Erro: {e}") # Log para você ver no console
         return None, str(e)
 
-def gera_gráfico_Competencia(participante='', pilar='', competencia='', outras_condicoes='', performance=''):
+def gera_gráfico_pilar(participante='', pilar='', competencia='', outras_condicoes='', performance=''):
+    conn = None
     try:
-        # 1. Mapeamento de Metas (Desejado)
-        desejado_dict = {
-            'Equilibrio emocional': 4.0, 'Comprometimento com resultado': 4.0,
-            'Resiliência': 4.0, 'Faz como se fosse seu': 4.0,
-            'Foco em soluções': 4.0, 'Atualização e inovação constantes': 4.0,
-            'Inspiração e mobilização de pessoas': 5.0, 'Trabalho em equipe': 5.0,
-            'Ensinar e compartilhar conhecimento': 5.0, 'Resolve, não empurra': 4.0,
-            'Entrega com precisão': 4.0, 'Joga junto': 4.0, 'Melhora sempre': 5.0,
-        }
-
-        # 2. Construção dos Filtros Dinâmicos
         filtros = ["Status_Av_Interno = 'Finalizado'"]
-        if pilar: filtros.append(f"Pilar = '{pilar}'")
-        if competencia: filtros.append(f"Competencia = '{competencia}'")
-        if participante: filtros.append(f"Participante = '{participante}'")
-        if outras_condicoes: filtros.append(outras_condicoes)
-        
-        sql_condicao = " WHERE " + " AND ".join(filtros)
+        if pilar:
+            filtros.append(f"Pilar = '{pilar}'")
+        if competencia:
+            filtros.append(f"Competencia = '{competencia}'")
+        if participante:
+            filtros.append(f"Participante = '{participante}'")
+        if outras_condicoes:
+            filtros.append(outras_condicoes)
 
-        # 3. SQL com Suporte a Filtro de Performance
+        sql_condicao = " WHERE " + " AND ".join(filtros)
+        filtro_perf = f"WHERE Performance = '{performance}'" if performance else ""
+
         scrp_sql = f"""
-        SELECT Competencia, ROUND(AVG(Media_Geral), 0) as Media_Geral 
+        SELECT Pilar, ROUND(AVG(Media_Geral), 0) as Media_Geral
         FROM (
-            SELECT * FROM (
-                SELECT 
-                    Competencia, Participante, 
+            SELECT Pilar, Media_Geral, Performance
+            FROM (
+                SELECT
+                    Pilar,
+                    Participante,
                     CASE WHEN m_av1 = m_av2 THEN m_av1 ELSE CEIL((m_av1 + m_av2) / 2) END AS Media_Geral,
-                    CASE 
+                    CASE
                         WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (1, 2) THEN 'BAIXA PERFORMANCE'
                         WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (3, 4) THEN 'INCONSISTENTE'
                         WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp = 5 THEN 'ESPECIALISTA'
@@ -320,99 +327,116 @@ def gera_gráfico_Competencia(participante='', pilar='', competencia='', outras_
                         WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (3, 4) THEN 'FORTE CULTURA'
                         WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp = 5 THEN 'ALTO POTENCIAL'
                         ELSE 'N/A'
-                    END as Performance,
-                    Status_Av_Interno
+                    END as Performance
                 FROM (
-                    SELECT 
-                        Competencia, Pilar, Participante,
+                    SELECT
+                        Pilar, Participante,
                         CASE WHEN m_av1 = m_av2 THEN m_av1 ELSE CEIL((m_av1 + m_av2) / 2) END AS Media_Avaliadores,
                         CASE WHEN m_d_av1 = m_d_av2 THEN m_d_av1 ELSE CEIL((m_d_av1 + m_d_av2) / 2) END AS Media_Aval_Desemp,
-                        m_av1, m_av2, Status_Av_Interno, Sigla_Emp, C_Custo, Cargo, Grupo_estrategico
+                        m_av1, m_av2, Status_Av_Interno
                     FROM (
-                        SELECT 
-                            Competencia, Pilar, Participante, 
+                        SELECT
+                            Pilar, Participante,
                             ROUND(AVG(CASE WHEN id_rel = 1 THEN Resposta END), 0) as m_av1,
                             ROUND(AVG(CASE WHEN id_rel = 1 THEN Desempenho_Tecnico END), 0) as m_d_av1,
                             ROUND(AVG(CASE WHEN id_rel = 2 THEN Resposta END), 0) as m_av2,
                             ROUND(AVG(CASE WHEN id_rel = 2 THEN Desempenho_Tecnico END), 0) as m_d_av2,
-                            CASE 
-                                WHEN (COUNT(DISTINCT CASE WHEN id_rel IN (1,2) THEN id_rel END) = 2) 
-                                THEN 'Finalizado' ELSE 'Pendente' 
-                            END as Status_Av_Interno,
-                            Sigla_Emp, C_Custo, Cargo, Grupo_estrategico
-                        FROM QuestRH_Respostas 
-                        GROUP BY Competencia, Pilar, Participante
+                            CASE
+                                WHEN (COUNT(DISTINCT CASE WHEN id_rel IN (1,2) THEN id_rel END) = 2)
+                                THEN 'Finalizado' ELSE 'Pendente'
+                            END as Status_Av_Interno
+                        FROM QuestRH_Respostas
+                        GROUP BY Pilar, Participante
                     ) as t
                     {sql_condicao}
                 ) as x
             ) as final_query
-            {f"WHERE Performance = '{performance}'" if performance else ""}
+            {filtro_perf}
         ) as base_calculo
-        GROUP BY Competencia
-        ORDER BY Competencia
+        GROUP BY Pilar
         """
 
         conn = mysql_connection()
+        if conn is None:
+            return None, "Falha na conexão com o banco de dados."
+
         cursor = conn.cursor(pymysql.cursors.DictCursor)
         cursor.execute(scrp_sql)
-        resultados = cursor.fetchall()
-        conn.close()
+        res = cursor.fetchall()
 
-        if not resultados:
-            return None, 'Nenhum dado encontrado.'
+        if not res:
+            return None, "Nenhum dado encontrado."
 
-        # 4. Processamento dos Dados para o Gráfico
-        labels_apurado = []
-        apurado = []
-        desejado = []
+        mapa_resultados = {
+            str(r['Pilar']).strip(): _to_safe_float(r['Media_Geral'], 0.0)
+            for r in res
+            if r.get('Pilar') is not None
+        }
 
-        for res in resultados:
-            comp_nome = str(res['Competencia']).strip()
-            val_apurado = float(res['Media_Geral'])
-            val_desejado = desejado_dict.get(comp_nome, 0.0) # 0.0 caso não ache no dict
-            
-            labels_apurado.append(comp_nome)
-            apurado.append(val_apurado)
-            desejado.append(val_desejado)
+        p_excelencia = "Excelência com Cuidado"
+        p_protagonismo = "Protagonismo Empreendedor"
+        p_criacao = "Criação com Propósito"
 
-        gap = np.array(apurado) - np.array(desejado)
-        x_pos = np.arange(len(labels_apurado))
+        apurado = [
+            mapa_resultados.get(p_excelencia, 0.0),
+            mapa_resultados.get(p_protagonismo, 0.0),
+            mapa_resultados.get(p_criacao, 0.0),
+        ]
+
+        if not pilar:
+            desejado = [4.0, 4.0, 5.0]
+        else:
+            p_limpo = pilar.strip()
+            desejado = [
+                4.0 if p_limpo == p_excelencia else 0.0,
+                4.0 if p_limpo == p_protagonismo else 0.0,
+                5.0 if p_limpo == p_criacao else 0.0,
+            ]
+
+        categorias = ["Excelência", "Protagonismo", "Criação"]
+        gap = [_to_safe_float(a - b, 0.0) for a, b in zip(apurado, desejado)]
+
+        x_pos = np.arange(len(categorias))
         largura = 0.25
 
-        # 5. Geração do Gráfico
-        fig, ax = plt.subplots(figsize=(15, 6))
-
-        b1 = ax.bar(x_pos - largura, desejado, largura, label="Desejado", color="#6DDAE9")
-        b2 = ax.bar(x_pos, apurado, largura, label="Apurado", color="#0353FF")
+        fig, ax = plt.subplots(figsize=(10, 5))
+        b1 = ax.bar(x_pos - largura, desejado, largura, label="Desejado", color="#4472C4")
+        b2 = ax.bar(x_pos, apurado, largura, label="Apurado", color="#ED7D31")
         b3 = ax.bar(x_pos + largura, gap, largura, label="GAP", color="gray")
 
-        # Rótulos das barras (Aparecer valores)
-        ax.bar_label(b1, padding=3, fmt='%.0f', fontsize=8)
-        ax.bar_label(b2, padding=3, fmt='%.0f', fontsize=8)
-        ax.bar_label(b3, padding=3, fmt='%.0f', fontsize=8)
+        ax.bar_label(b1, padding=3, fmt='%.0f', fontsize=9)
+        ax.bar_label(b2, padding=3, fmt='%.0f', fontsize=9)
+        ax.bar_label(b3, padding=3, fmt='%.0f', fontsize=9)
 
-        ax.set_title("Comparativo por Competência", fontsize=14, fontweight="bold", pad=20)
+        ax.set_title("Comparativo Pilares", fontsize=14, fontweight="bold", pad=20)
         ax.set_xticks(x_pos)
-        ax.set_xticklabels(labels_apurado, rotation=45, ha="right", fontsize=9)
-        
-        # Ajuste de escala Y
-        y_vals = list(desejado) + list(apurado) + list(gap)
-        ax.set_ylim(min(y_vals) - 1, max(y_vals) + 1.5)
-        
+        ax.set_xticklabels(categorias)
+
+        y_min = min(gap + [0.0]) - 1.0
+        y_max = max(desejado + apurado + [0.0]) + 2.0
+        ax.set_ylim(y_min, y_max)
+
+        ax.legend(loc="upper right", bbox_to_anchor=(1.2, 1))
         ax.axhline(0, color="black", linewidth=0.8)
-        ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
 
         plt.tight_layout()
-
-        # Converter para Base64
         buf = io.BytesIO()
-        plt.savefig(buf, format="png", dpi=120, bbox_inches="tight", transparent=True)
+        plt.savefig(buf, format="png", transparent=True)
         plt.close(fig)
+        buf.seek(0)
+
         return base64.b64encode(buf.getvalue()).decode("utf-8"), ''
 
     except Exception as e:
-        print(f"❌ Erro Competências: {e}")
+        print(f"Erro: {e}")
+        print(traceback.format_exc())
         return None, str(e)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 def gera_gráfico_Comparativo(participante='', pilar='', competencia='', outras_condicoes='', performance=''):
     try:
@@ -1001,178 +1025,159 @@ def gera_gráfico_potencial(finalizados = False):
    
 
 def gera_grafico_empresas():
+    conn = None
     try:
-        scrp_sql = f"""
-                SELECT Sigla_Emp, COUNT(Participante) as Contagem From (SELECT Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo, 
-                Case WHEN  isnull(Media_Auto) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto End as Media_Auto,
-                Media_Avaliadores, 
-                Case When isnull(Media_Auto_Desemp) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto_Desemp End as Media_Auto_Desemp, 
-                Media_Aval_Desemp,
-                CASE 
-                    WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (1, 2) THEN 'Baixa Performance'
-                    WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (3, 4) THEN 'Inconsistente'
-                    WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp = 5 THEN 'Especialista'
-
-                    WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (1, 2) THEN 'Dilema'
-                    WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (3, 4) THEN 'Competente'
-                    WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp = 5 THEN 'Forte Entrega'
-
-                    WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (1, 2) THEN 'Desafio'
-                    WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (3, 4) THEN 'Forte Cultura'
-                    WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp = 5 THEN 'Alto Potencial'
-
-                    ELSE ''
-                END as Performance,
-                Status_Av from (
-                Select Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo,
-                    média_auto as Media_Auto,
-                    CASE WHEN média_av1 = média_av2 THEN média_av1 ELSE CEIL( (média_av1 + média_av2) / 2) END AS Media_Avaliadores,
-                    média_desemp_auto as Media_Auto_Desemp,
-                    CASE WHEN média_desemp_av1 = média_desemp_av2 THEN média_desemp_av1 ELSE CEIL( (média_desemp_av1 + média_desemp_av2) / 2) END AS Media_Aval_Desemp,
+        scrp_sql = """
+            SELECT Sigla_Emp, COUNT(Participante) as Contagem FROM (
+                SELECT Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo,
+                    CASE WHEN isnull(Media_Auto) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto End as Media_Auto,
+                    Media_Avaliadores,
+                    CASE WHEN isnull(Media_Auto_Desemp) and Avaliacao = 'A3' Then 'N/A' Else Media_Auto_Desemp End as Media_Auto_Desemp,
+                    Media_Aval_Desemp,
+                    CASE
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (1, 2) THEN 'Baixa Performance'
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp IN (3, 4) THEN 'Inconsistente'
+                        WHEN Media_Avaliadores IN (1, 2) AND Media_Aval_Desemp = 5 THEN 'Especialista'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (1, 2) THEN 'Dilema'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp IN (3, 4) THEN 'Competente'
+                        WHEN Media_Avaliadores IN (3, 4) AND Media_Aval_Desemp = 5 THEN 'Forte Entrega'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (1, 2) THEN 'Desafio'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp IN (3, 4) THEN 'Forte Cultura'
+                        WHEN Media_Avaliadores = 5 AND Media_Aval_Desemp = 5 THEN 'Alto Potencial'
+                        ELSE ''
+                    END as Performance,
                     Status_Av
-                from 
-                (SELECT Participante, id_rel, Avaliacao, Sigla_Emp, C_Custo, Cargo, 
-                    round(AVG(CASE WHEN id_rel = 1 THEN Resposta END), 0) as média_av1,
-                    round(AVG(CASE WHEN id_rel = 1 THEN Desempenho_Tecnico END), 0) as média_desemp_av1,
-                    round(AVG(CASE WHEN id_rel = 2 THEN Resposta END), 0) as média_av2,
-                    round(AVG(CASE WHEN id_rel = 2 THEN Desempenho_Tecnico END), 0) as média_desemp_av2,
-                    round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_auto,
-                    round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_desemp_auto,
-                    -- Status
-                CASE 
-                    WHEN (COUNT(DISTINCT CASE When id_rel in (1,2) then id_rel end) = 2)
-                    THEN 'Finalizado' 
-                    ELSE 'Pendente' 
-                END as Status_Av
-                FROM QuestRH_Respostas
-                group by Participante) as t
-            ) as x 
-        ) as y where Status_Av = 'Finalizado' group by Sigla_Emp order by Sigla_Emp
+                FROM (
+                    SELECT Participante, Avaliacao, Sigla_Emp, C_Custo, Cargo,
+                        média_auto as Media_Auto,
+                        CASE WHEN média_av1 = média_av2 THEN média_av1 ELSE CEIL((média_av1 + média_av2) / 2) END AS Media_Avaliadores,
+                        média_desemp_auto as Media_Auto_Desemp,
+                        CASE WHEN média_desemp_av1 = média_desemp_av2 THEN média_desemp_av1 ELSE CEIL((média_desemp_av1 + média_desemp_av2) / 2) END AS Media_Aval_Desemp,
+                        Status_Av
+                    FROM (
+                        SELECT Participante, id_rel, Avaliacao, Sigla_Emp, C_Custo, Cargo,
+                            round(AVG(CASE WHEN id_rel = 1 THEN Resposta END), 0) as média_av1,
+                            round(AVG(CASE WHEN id_rel = 1 THEN Desempenho_Tecnico END), 0) as média_desemp_av1,
+                            round(AVG(CASE WHEN id_rel = 2 THEN Resposta END), 0) as média_av2,
+                            round(AVG(CASE WHEN id_rel = 2 THEN Desempenho_Tecnico END), 0) as média_desemp_av2,
+                            round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_auto,
+                            round(AVG(CASE WHEN id_rel = 0 THEN Resposta END), 0) as média_desemp_auto,
+                            CASE
+                                WHEN (COUNT(DISTINCT CASE When id_rel in (1,2) then id_rel end) = 2)
+                                THEN 'Finalizado'
+                                ELSE 'Pendente'
+                            END as Status_Av
+                        FROM QuestRH_Respostas
+                        GROUP BY Participante
+                    ) as t
+                ) as x
+            ) as y
+            WHERE Status_Av = 'Finalizado'
+            GROUP BY Sigla_Emp
+            ORDER BY Sigla_Emp
         """
-        Valores = [0,0,0,0]
-        
-        scrp_sql2 = f"""SELECT 
-    y.Sigla_Emp, 
-    count(x.Participante) as Cont
-FROM QuestRH_Relacoes AS x
-INNER JOIN QuestRH_Pessoas AS y ON y.Nome = x.Participante
-Group by y.Sigla_Emp;"""        
-        
-        
-      
+
+        scrp_sql2 = """
+            SELECT
+                y.Sigla_Emp,
+                count(x.Participante) as Cont
+            FROM QuestRH_Relacoes AS x
+            INNER JOIN QuestRH_Pessoas AS y ON y.Nome = x.Participante
+            GROUP BY y.Sigla_Emp
+            ORDER BY y.Sigla_Emp
+        """
 
         conn = mysql_connection()
+        if conn is None:
+            return None, "Falha na conexão com o banco de dados."
 
         cursor = conn.cursor(pymysql.cursors.DictCursor)
         cursor.execute(scrp_sql)
         resultados = cursor.fetchall()
 
-        total_empresas = cursor.execute(scrp_sql2)
+        cursor.execute(scrp_sql2)
         total_empresas = cursor.fetchall()
-        Listagem_Avaliacoes = {}
+
+        if not resultados or not total_empresas:
+            return None, "Nenhum dado encontrado."
+
+        listagem_avaliacoes = {}
         labels = []
-        Textos = []
-        Percentual = []
-        
+        textos = []
         for row in total_empresas:
-            Listagem_Avaliacoes[row['Sigla_Emp']] = row['Cont']
-            labels.append(row['Sigla_Emp'])
-            Textos.append(f"0 de {row['Cont']} (0%)")
-            
-        conn.close()
-        
+            sigla = str(row['Sigla_Emp']).strip()
+            cont = _to_safe_float(row['Cont'], 0.0)
+            listagem_avaliacoes[sigla] = cont
+            labels.append(sigla)
+            textos.append(f"0 de {int(cont)} (0%)")
 
-        if len(resultados) == 0:   
-            return None, 'Nenhum dado encontrado.'
-        else:
-            for res in resultados:
-                sigla_emp = res['Sigla_Emp']
-                Percentual =  (float(res['Contagem'])/float(Listagem_Avaliacoes[sigla_emp]))*100
-                for i, x in enumerate(labels):
-                    if sigla_emp == x:
-                        Valores[i] = Percentual
-                        Textos[i] = f"{res['Contagem']} de {Listagem_Avaliacoes[sigla_emp]} ({Percentual:.2f}%)"
+        valores = [0.0] * len(labels)
+        indice_por_sigla = {sigla: idx for idx, sigla in enumerate(labels)}
 
+        for res in resultados:
+            sigla_emp = str(res['Sigla_Emp']).strip()
+            if sigla_emp in indice_por_sigla and listagem_avaliacoes.get(sigla_emp, 0.0) > 0:
+                contagem = _to_safe_float(res['Contagem'], 0.0)
+                total_emp = listagem_avaliacoes[sigla_emp]
+                percentual = _to_safe_float((contagem / total_emp) * 100.0, 0.0)
+                idx = indice_por_sigla[sigla_emp]
+                valores[idx] = percentual
+                textos[idx] = f"{int(contagem)} de {int(total_emp)} ({percentual:.2f}%)"
 
-        #values = [2, 40, 40, 1, 0, None, 1964, 395]  # None usado porque "Normal" não é numérico
-        #texts = ["2", "40%", "40%", "1", "0", "Normal", "1964", "395"]
-
-        colors = [
-            "blue",         # Construção
-            "orange",       # Locações
-            "green",        # Montagens Industriais
-            "red",          # Serviços
-        ]
-
-        # Plot
         fig, ax = plt.subplots(figsize=(8, 5))
+        y_pos = np.arange(len(labels))
 
-        y_pos = range(len(labels))
+        base_colors = ["#6baed6", "#fdae6b", "#74c476", "#fc9272"]
+        colors = [base_colors[i % len(base_colors)] for i in range(len(labels))]
 
-        # Paleta mais suave (pastéis)
-        colors = [
-            "#6baed6",  # azul claro
-            "#fdae6b",  # laranja suave
-            "#74c476",  # verde suave
-            "#fc9272",  # vermelho suave
-        ]
+        max_val = max(valores) if valores else 0.0
+        xlim_max = max(max_val * 1.25, 1.0)
 
-        for i, (label, val, text, color) in enumerate(zip(labels, Valores, Textos, colors)):
-            if val is not None:
-                ax.barh(
-                    i,
-                    val,
-                    color=color,
-                    height=0.45,
-                    edgecolor="black",   # borda preta fina
-                    linewidth=0.8
-                )
-                ax.text(
-                    val + max(Valores) * 0.01,
-                    i,
-                    text,
-                    va="center",
-                    fontsize=9,
-                    fontweight="bold",
-                    color="black"
-                )
-            else:
-                ax.barh(
-                    i,
-                    0.1,
-                    color=color,
-                    height=0.45,
-                    edgecolor="black",
-                    linewidth=0.8
-                )
-                ax.text(0.5, i, text, va="center", ha="center", fontsize=9, fontweight="bold")
+        for i, (val, text, color) in enumerate(zip(valores, textos, colors)):
+            val_plot = val if val > 0 else 0.1
+            ax.barh(
+                i,
+                val_plot,
+                color=color,
+                height=0.45,
+                edgecolor="black",
+                linewidth=0.8,
+            )
+            ax.text(
+                val + (max_val * 0.01 if max_val > 0 else 0.2),
+                i,
+                text,
+                va="center",
+                fontsize=9,
+                fontweight="bold",
+                color="black",
+            )
 
-        # Estilo do eixo
         ax.set_yticks(y_pos)
         ax.set_yticklabels(labels, fontsize=10, fontweight="bold")
         ax.invert_yaxis()
-        ax.set_xlim(0, max([v for v in Valores if v is not None]) * 1.25)
-
-        # Título mais destacado
+        ax.set_xlim(0, xlim_max)
         ax.set_title("Empresas Concluídas", fontsize=13, fontweight="bold", pad=15)
 
-        # Remover eixos desnecessários
         ax.xaxis.set_visible(False)
         for spine in ["right", "top", "bottom"]:
             ax.spines[spine].set_visible(False)
 
         plt.tight_layout()
-
-        # Salvar
-        #plt.savefig("barra_empresas.png", bbox_inches="tight", dpi=150)
-
         buf = io.BytesIO()
         plt.savefig(buf, format="png", dpi=150, bbox_inches="tight", transparent=True)
         plt.close(fig)
         buf.seek(0)
 
-
         return base64.b64encode(buf.getvalue()).decode(), None
+
     except Exception as e:
-        print(f'❌ Erro ao gerar gráfico de barras de empresas: {e}')
+        print(f"❌ Erro ao gerar gráfico de barras de empresas: {e}")
+        print(traceback.format_exc())
         return None, e
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
